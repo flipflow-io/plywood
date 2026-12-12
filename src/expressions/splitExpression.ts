@@ -34,6 +34,7 @@ import {
   SubstitutionFn,
 } from './baseExpression';
 import { Aggregate, DecomposeTrait } from './mixins/aggregate';
+import { RefExpression } from './refExpression';
 import { SqlRefExpression } from './sqlRefExpression';
 
 export class SplitExpression extends ChainableExpression implements Aggregate {
@@ -339,6 +340,10 @@ export class SplitExpression extends ChainableExpression implements Aggregate {
     for (const k of keys) {
       const split = splits[k];
       if (Set.isSetType(split.type)) return false;
+      // A BigQuery multi-value column (ARRAY<STRUCT<v STRING>>) is typed STRING and marked on its reference
+      // (RefExpression.multiValue): a row has several of its values, so a filter on the split's groups is not
+      // a filter on the rows (pushing it down would keep every value of the matching rows as a group)
+      if (split instanceof RefExpression && split.multiValue) return false;
     }
     return true;
   }
