@@ -21,7 +21,7 @@ import { SimpleArray } from 'immutable-class';
 import { ComputeFn, Datum, PlywoodValue } from '../datatypes';
 import { SQLDialect } from '../dialect';
 import { repeat } from '../helper';
-import { DatasetFullType, PlyType } from '../types';
+import { DatasetFullType, PlyType, SimpleFullType } from '../types';
 
 import { Expression, ExpressionJS, ExpressionValue } from './baseExpression';
 
@@ -59,6 +59,7 @@ export class RefExpression extends Expression {
     value.nest = parameters.nest || 0;
     value.name = parameters.name;
     value.ignoreCase = parameters.ignoreCase;
+    if (parameters.multiValue) value.multiValue = true;
     return new RefExpression(value);
   }
 
@@ -106,6 +107,11 @@ export class RefExpression extends Expression {
   public nest: int;
   public name: string;
   public ignoreCase: boolean;
+  /**
+   * Set when the column this reference resolves to holds several values per row (see
+   * SimpleFullType.multiValue); only ever true or absent
+   */
+  public multiValue?: boolean;
 
   constructor(parameters: ExpressionValue) {
     super(parameters, dummyObject);
@@ -136,6 +142,7 @@ export class RefExpression extends Expression {
 
     this.simple = true;
     this.ignoreCase = parameters.ignoreCase;
+    if (parameters.multiValue) this.multiValue = true;
   }
 
   public valueOf(): ExpressionValue {
@@ -144,6 +151,7 @@ export class RefExpression extends Expression {
     value.nest = this.nest;
     if (this.type) value.type = this.type;
     if (this.ignoreCase) value.ignoreCase = true;
+    if (this.multiValue) value.multiValue = true;
     return value;
   }
 
@@ -153,6 +161,7 @@ export class RefExpression extends Expression {
     if (this.nest) js.nest = this.nest;
     if (this.type) js.type = this.type;
     if (this.ignoreCase) js.ignoreCase = true;
+    if (this.multiValue) js.multiValue = true;
     return js;
   }
 
@@ -235,18 +244,21 @@ export class RefExpression extends Expression {
 
     const myFullType = myTypeContext.datasetType[myName];
     const myType = myFullType.type;
+    const multiValue = Boolean((myFullType as SimpleFullType).multiValue);
 
     if (this.type && this.type !== myType) {
       throw new TypeError(`type mismatch in ${this} (has: ${this.type} needs: ${myType})`);
     }
 
     // Check if it needs to be replaced
-    if (!this.type || nestDiff > 0 || ignoreCase) {
-      return new RefExpression({
+    if (!this.type || nestDiff > 0 || ignoreCase || (multiValue && !this.multiValue)) {
+      const value: ExpressionValue = {
         name: myName,
         nest: nest + nestDiff,
         type: myType,
-      });
+      };
+      if (multiValue) value.multiValue = true;
+      return new RefExpression(value);
     } else {
       return this;
     }
