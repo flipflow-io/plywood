@@ -229,6 +229,7 @@ export interface ExpressionValue {
   expression?: Expression;
   actions?: any[]; // ToDo remove
   ignoreCase?: boolean;
+  multiValue?: boolean;
 
   dataName?: string;
   splits?: Splits;
@@ -269,6 +270,7 @@ export interface ExpressionJS {
   action?: any;
   actions?: any[]; // ToDo: remove
   ignoreCase?: boolean;
+  multiValue?: boolean;
 
   dataName?: string;
   splits?: SplitsJS;

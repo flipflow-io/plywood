@@ -39,6 +39,11 @@ export type PlyType = PlyTypeSimple | 'DATASET';
 
 export interface SimpleFullType {
   type: PlyTypeSimple;
+  /**
+   * The column holds several values per row (a BigQuery ARRAY<STRUCT<v STRING>> typed STRING): a
+   * filter on it is true when any value matches, so two filters on it must never be intersected
+   */
+  multiValue?: boolean;
 }
 
 export interface DatasetFullType {

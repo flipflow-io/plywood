@@ -26,6 +26,7 @@ import {
   ExtractAndRest,
   r,
 } from './baseExpression';
+import { RefExpression } from './refExpression';
 
 const IS_OR_OVERLAP: Record<string, boolean> = {
   is: true,
@@ -45,6 +46,10 @@ export class AndExpression extends ChainableUnaryExpression {
     const { operand: lhs1, expression: rhs1 } = ex1 as ChainableUnaryExpression;
     const { operand: lhs2, expression: rhs2 } = ex2 as ChainableUnaryExpression;
 
+    // A filter on a multi-value column is true when any of the row's values matches, so
+    // [A,B] and [B,C] keeps a row holding A and C: the two can not be intersected into [B]
+    if (AndExpression.isMultiValueRef(lhs1) || AndExpression.isMultiValueRef(lhs2)) return null;
+
     if (
       !lhs1.equals(lhs2) ||
       !Set.isAtomicType(lhs1.type) ||
@@ -57,6 +62,10 @@ export class AndExpression extends ChainableUnaryExpression {
     if (intersect === null) return null;
 
     return lhs1.overlap(r(intersect)).simplify();
+  }
+
+  static isMultiValueRef(ex: Expression): boolean {
+    return ex instanceof RefExpression && Boolean(ex.multiValue);
   }
 
   constructor(parameters: ExpressionValue) {

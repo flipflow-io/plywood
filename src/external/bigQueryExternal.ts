@@ -39,7 +39,7 @@ import {
   SumExpression,
 } from '../expressions';
 import { dictEqual } from '../helper';
-import { PlyType } from '../types';
+import { DatasetFullType, PlyType, SimpleFullType } from '../types';
 
 import { External, ExternalJS, ExternalValue, IntrospectOptions } from './baseExternal';
 import { SQLExternal } from './sqlExternal';
@@ -295,6 +295,24 @@ export class BigQueryExternal extends SQLExternal {
 
   // -----------------
   // Multi-value columns
+
+  /**
+   * As External.getRawFullType, with each multi-value column marked, so that a reference to it knows
+   * that two filters on it can not be intersected (see AndExpression.merge)
+   */
+  public getRawFullType(skipDerived = false): DatasetFullType {
+    const fullType = super.getRawFullType(skipDerived);
+    const multiValueColumns = this.getMultiValueColumns();
+    if (!multiValueColumns.length) return fullType;
+    const datasetType = { ...fullType.datasetType };
+    for (const name of multiValueColumns) {
+      const columnType = datasetType[name] as SimpleFullType;
+      if (columnType && columnType.type === 'STRING') {
+        datasetType[name] = { type: columnType.type, multiValue: true };
+      }
+    }
+    return { ...fullType, datasetType };
+  }
 
   private getMultiValueColumns(): string[] {
     return (this.rawAttributes || this.attributes || [])

@@ -199,6 +199,26 @@ export abstract class SQLExternal extends External {
     return null;
   }
 
+  /**
+   * With `withQuery` set, every statement reads the relation as `__with__`, so every statement must define it.
+   * Only the split statement used to carry the prefix; the plain total, the plain value (latest time included),
+   * raw rows and the separate per-measure statements of `mode` / `collect` measures read `FROM __with__` with no
+   * `WITH`, which BigQuery refuses («Table "__with__" must be qualified with a dataset»). This adds the definition
+   * where a statement names `__with__` without defining it: as a new `WITH` in front, or as the first entry of the
+   * statement's own `WITH` list. Without `withQuery` the statement is returned unchanged (byte-identical).
+   */
+  protected withPrefixIfNeeded(sql: string): string {
+    const { withQuery } = this;
+    if (!withQuery || !sql.includes('__with__')) return sql;
+    const definition = `__with__ AS (${withQuery})`;
+    if (sql.includes(definition)) return sql;
+    const ownWith = /^\s*WITH\s+/.exec(sql);
+    if (ownWith) {
+      return `WITH\n  ${definition},\n  ${sql.slice(ownWith[0].length)}`;
+    }
+    return `WITH\n  ${definition}\n${sql}`;
+  }
+
   protected buildModeDecomposition(): {
     normalExternal: External;
     modeQueries: { name: string; sql: string; type: PlyType; keys?: string[] }[];
@@ -648,7 +668,7 @@ export abstract class SQLExternal extends External {
 
         // Push each mode query
         for (const mq of modeQueries) {
-          simulatedQueries.push(this.sqlToQuery(mq.sql));
+          simulatedQueries.push(this.sqlToQuery(this.withPrefixIfNeeded(mq.sql)));
         }
 
         // Build sample result with all columns (split keys + all applies)
@@ -721,7 +741,7 @@ export abstract class SQLExternal extends External {
         );
 
         const modePromises = modeQueries.map(mq => {
-          const query = this.sqlToQuery(mq.sql);
+          const query = this.sqlToQuery(this.withPrefixIfNeeded(mq.sql));
           const modeAttr = new AttributeInfo({ name: mq.name, type: mq.type });
 
           // Use per-query keys if available (collect with groupByKeys)
@@ -1247,7 +1267,7 @@ export abstract class SQLExternal extends External {
     }
 
     return {
-      query: this.sqlToQuery(queryParts.join('\n')),
+      query: this.sqlToQuery(this.withPrefixIfNeeded(queryParts.join('\n'))),
       postTransform:
         postTransform ||
         External.postTransformFactory(inflaters, selectedAttributes, keys, zeroTotalApplies),

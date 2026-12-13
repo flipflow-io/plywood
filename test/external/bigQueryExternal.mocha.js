@@ -275,6 +275,138 @@ describe('BigQueryExternal', () => {
     });
   });
 
+  describe('withQuery (a relation text read as __with__)', () => {
+    const REL = 'SELECT * FROM `p.d.a` JOIN `p.d.b` USING (k)';
+    const DEF = `WITH\n  __with__ AS (${REL})`;
+    const withExternal = extra =>
+      External.fromJS(
+        Object.assign(
+          { engine: 'bigquery', source: 'histories', attributes, withQuery: REL },
+          extra || {},
+        ),
+        rowsRequester([]),
+      );
+    const plainExternal = () =>
+      External.fromJS({ engine: 'bigquery', source: 'histories', attributes }, rowsRequester([]));
+    const statements = (ex, external) =>
+      ex
+        .simulateQueryPlan({ wiki: external })
+        .flat()
+        .map(q => q.query);
+    const day = $('__time').overlap({
+      start: new Date('2026-12-11T00:00:00Z'),
+      end: new Date('2026-12-12T00:00:00Z'),
+    });
+    const shapes = {
+      total: ply()
+        .apply('wiki', $('wiki').filter(day))
+        .apply('Count', '$wiki.count()')
+        .apply('Price', '$wiki.average($price)'),
+      value: $('wiki').count(),
+      latestTime: $('wiki').max('$__time'),
+      raw: $('wiki').filter(day).limit(100),
+      split: $('wiki').split('$competitor', 'Competitor').apply('Count', '$wiki.count()').limit(10),
+      twoLevelSplit: ply()
+        .apply('wiki', $('wiki').filter(day))
+        .apply('Count', '$wiki.count()')
+        .apply(
+          'S1',
+          $('wiki')
+            .split('$competitor', 'Competitor')
+            .apply('Count', '$wiki.count()')
+            .limit(5)
+            .apply(
+              'S2',
+              $('wiki')
+                .split('$__time.timeBucket(P1D)', 'Day')
+                .apply('Count', '$wiki.count()')
+                .limit(5),
+            ),
+        ),
+      multiValueSplit: $('wiki').split('$tags', 'Tag').apply('Count', '$wiki.count()').limit(10),
+      multiValueFilter: ply()
+        .apply('wiki', $('wiki').filter($('tags').is(r('a'))))
+        .apply('Count', '$wiki.count()'),
+      modeTotal: ply().apply('Count', '$wiki.count()').apply('Modal', $('wiki').mode('$price')),
+      modeSplit: $('wiki')
+        .split('$competitor', 'Competitor')
+        .apply('Count', '$wiki.count()')
+        .apply('Modal', $('wiki').mode('$price'))
+        .limit(10),
+      compare: ply()
+        .apply('Now', $('wiki').filter(day).count())
+        .apply(
+          'Before',
+          $('wiki')
+            .filter(
+              $('__time').overlap({
+                start: new Date('2026-12-10T00:00:00Z'),
+                end: new Date('2026-12-11T00:00:00Z'),
+              }),
+            )
+            .count(),
+        ),
+    };
+
+    Object.keys(shapes).forEach(shape => {
+      it(`defines __with__ in every statement: ${shape}`, () => {
+        const qs = statements(shapes[shape], withExternal());
+        expect(qs.length).to.be.greaterThan(0);
+        qs.forEach(q => {
+          expect(q).to.contain('__with__');
+          expect(q.startsWith(DEF)).to.equal(true, q);
+          expect(q.split(`__with__ AS (`).length - 1).to.equal(1, q);
+        });
+      });
+
+      it(`leaves the statements without withQuery unchanged: ${shape}`, () => {
+        statements(shapes[shape], plainExternal()).forEach(q => {
+          expect(q).to.not.contain('__with__');
+        });
+      });
+    });
+
+    it('writes the total as upstream does: the relation first, then the statement over it', () => {
+      expect(statements(shapes.total, withExternal())).to.deep.equal([
+        `${DEF}\nSELECT\nCOUNT(*) AS \`Count\`,\nAVG(\`price\`) AS \`Price\`\nFROM __with__ AS t\nWHERE (TIMESTAMP '2026-12-11 00:00:00'<=\`__time\` AND \`__time\`<TIMESTAMP '2026-12-12 00:00:00')\nGROUP BY ()`,
+      ]);
+    });
+
+    it('sends the per-measure mode statement of a split with the relation defined', () => {
+      const qs = statements(shapes.modeSplit, withExternal());
+      expect(qs.length).to.equal(2);
+      expect(qs[1]).to.contain('ROW_NUMBER() OVER');
+      expect(qs[1].startsWith(DEF)).to.equal(true);
+    });
+
+    it('keeps the job settings of the context on a statement over the relation', () => {
+      const seen = [];
+      const external = External.fromJS(
+        {
+          engine: 'bigquery',
+          source: 'histories',
+          attributes,
+          withQuery: REL,
+          context: { maximumBytesBilled: '1000000000', labels: { cube: 'histories' } },
+        },
+        rowsRequester([{ __VALUE__: 3 }], seen),
+      );
+      return $('wiki')
+        .count()
+        .compute({ wiki: external })
+        .then(result => {
+          expect(result).to.equal(3);
+          expect(seen).to.deep.equal([
+            {
+              query: `${DEF}\nSELECT\nCOUNT(*) AS \`__VALUE__\`\nFROM __with__ AS t\nGROUP BY ()`,
+              maximumBytesBilled: '1000000000',
+              labels: { cube: 'histories' },
+            },
+          ]);
+        });
+    });
+  });
+
   describe('BigQueryDialect', () => {
     const dialect = new BigQueryDialect();
 
